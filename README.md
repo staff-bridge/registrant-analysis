@@ -19,6 +19,13 @@ npm run deploy   # テスト→ビルド→gh-pagesブランチにpushして公�
 公開URL: https://staff-bridge.github.io/registrant-analysis/
 （ソースは main ブランチ、公開用ファイルは gh-pages ブランチ。main をpushしただけでは画面は変わらないので、更新後は `npm run deploy` を実行する）
 
+## データのため方
+
+- シート「登録分析｜データ」（`src/config.ts` の `SHEET_ID`）の一番左のシートに、管理表から新しい行を**下に貼り足していく**。1行目は見出しのまま。
+- 同じ人を何度貼っても大丈夫。「スタッフNo＋面接日」が同じ行は1人として扱い、**一番下（＝新しい）行**を採用する。面接日が違えば再登録として別に数える。
+- サイトは「Googleでログインして読み込む」で、ログインした人の権限でシートを直接読む（`src/lib/google.ts`）。シートを見られる staff-b.com の人だけがデータを見られる。
+- Googleログインには `src/config.ts` の `GOOGLE_CLIENT_ID` が必要。空のあいだはCSVの読み込みだけが使える。
+
 ## Next Action からの読み取りルール（`src/lib/extract.ts`）
 
 | 項目 | 読み取り元 | 例 |

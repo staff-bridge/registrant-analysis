@@ -8,6 +8,8 @@ export interface ParseResult {
   records: Registrant[];
   /** 年齢が読めずに除外した行数 */
   skippedCount: number;
+  /** 「スタッフNo＋面接日」が同じで、下の行に置き換えた行数 */
+  duplicateCount: number;
 }
 
 /** CSVファイルの中身（バイト列）を文字にする。Googleの書き出しはUTF-8、Excel保存はShift_JISのことがある */
@@ -33,15 +35,41 @@ export function parseCsvText(text: string): ParseResult {
   return parseRows(parsed.data);
 }
 
+/**
+ * シートには毎週同じ人を貼り足すことがあるので、「スタッフNo＋面接日」が同じ行は1人として扱い、
+ * 下にある（＝あとから貼った、新しい）行を採用する。面接日が違えば再登録として別に数える。
+ */
 export function parseRows(rows: Record<string, string>[]): ParseResult {
-  const records: Registrant[] = [];
+  const byKey = new Map<string, Registrant>();
   let skippedCount = 0;
-  for (const row of rows) {
+  let duplicateCount = 0;
+  rows.forEach((row, i) => {
     const r = rowToRegistrant(row);
-    if (r) records.push(r);
-    else if (Object.values(row).some((v) => (v ?? "").trim() !== "")) skippedCount++;
+    if (!r) {
+      if (Object.values(row).some((v) => (v ?? "").trim() !== "")) skippedCount++;
+      return;
+    }
+    // スタッフNoが空の行は突き合わせできないので、行番号で別人扱いにする
+    const key = r.staffNo ? `${r.staffNo}|${r.interviewDate ? r.interviewDate.getTime() : ""}` : `row${i}`;
+    if (byKey.has(key)) {
+      duplicateCount++;
+      byKey.delete(key); // 入れ直して、並び順も新しい行の位置にする
+    }
+    byKey.set(key, r);
+  });
+  return { records: [...byKey.values()], skippedCount, duplicateCount };
+}
+
+/** Sheets APIが返す2次元配列（1行目が見出し）を、CSVと同じ形の行に直す */
+export function parseSheetValues(values: string[][]): ParseResult {
+  const [header = [], ...body] = values;
+  const fields = header.map((h) => (h ?? "").trim());
+  const missing = REQUIRED_COLUMNS.filter((c) => !fields.includes(c));
+  if (missing.length > 0) {
+    throw new Error(`シートに必要な列が見つかりません：${missing.join("、")}。1行目が見出し行になっているか確認してください。`);
   }
-  return { records, skippedCount };
+  const rows = body.map((cells) => Object.fromEntries(fields.map((f, i) => [f, cells[i] ?? ""])));
+  return parseRows(rows);
 }
 
 export function rowToRegistrant(row: Record<string, string>): Registrant | null {

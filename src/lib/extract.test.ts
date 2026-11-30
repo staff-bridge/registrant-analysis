@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectConstraints, detectExperience, detectLanguages, detectWorkday } from "./extract";
-import { parseCsvText, splitAddress } from "./parse";
+import { parseCsvText, parseSheetValues, splitAddress } from "./parse";
 
 describe("detectExperience（販売経験）", () => {
   it.each([
@@ -100,6 +100,31 @@ describe("parseCsvText", () => {
   it("年齢が無い行は除外して数える", () => {
     const csv = `${header}\n,,,,100002,x,,女,東京,東京都 足立区,,2026/11/16,`;
     expect(parseCsvText(csv)).toMatchObject({ records: [], skippedCount: 1 });
+  });
+  it("スタッフNo＋面接日が同じ行は、下の行を採用して1人にする", () => {
+    const csv = [
+      header,
+      `,,,,100001,x,28,女,東京,東京都 足立区,,2026/11/16,【週3～4】`,
+      `,,,,100002,x,30,女,東京,東京都 足立区,,2026/11/16,【週5】`,
+      `,,,,100001,x,28,女,東京,東京都 足立区,,2026/11/16,【週5、3年～】`,
+      // 面接日が違う＝再登録は別に数える
+      `,,,,100001,x,29,女,東京,東京都 足立区,,2027/5/1,【週5】`,
+    ].join("\n");
+    const { records, duplicateCount } = parseCsvText(csv);
+    expect(duplicateCount).toBe(1);
+    expect(records.map((r) => [r.staffNo, r.workday])).toEqual([
+      ["100002", "週5"],
+      ["100001", "週5"],
+      ["100001", "週5"],
+    ]);
+    expect(records[1].experience).toBe("3年以上");
+  });
+  it("Sheets APIの2次元配列も読める（短い行は空欄で埋める）", () => {
+    const { records } = parseSheetValues([
+      ["スタッフNo", "スタッフ", "年齢", "性別", "住所", "面接日", "Next Action"],
+      ["100003", "x", "22", "男", "埼玉県 川口市", "2026/10/1"],
+    ]);
+    expect(records[0]).toMatchObject({ staffNo: "100003", age: 22, workday: null });
   });
   it("必要な列が無いとエラー", () => {
     expect(() => parseCsvText("a,b\n1,2")).toThrow(/必要な列/);

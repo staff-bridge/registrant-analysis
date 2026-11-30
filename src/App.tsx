@@ -196,7 +196,7 @@ export function App() {
     <>
       {filePicker}
       {dragging && (
-        <div className="drag-overlay">{mode === "gas" ? "ここにCSVをドロップするとシートに追加します" : "ここにCSVをドロップ"}</div>
+        <div className="drag-overlay">{mode === "gas" ? "ここにMyStaffのCSVをドロップするとシートに追加します" : "ここにCSVをドロップ"}</div>
       )}
       {data ? (
         <Report

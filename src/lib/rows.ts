@@ -1,9 +1,11 @@
-import { detectConstraints, detectExperience, detectLanguages, detectWorkday } from "./extract";
+import { detectConstraints, detectExperience, detectLanguages, detectNationality, detectWorkday } from "./extract";
 import type { Registrant } from "./types";
 
 export const REQUIRED_COLUMNS = ["スタッフNo", "年齢", "性別", "住所", "面接日", "Next Action"];
 
 export interface ParseResult {
+  /** 古いLib.gsから届いたデータで、国籍の項目が無いとき true */
+  nationalityMissing?: boolean;
   records: Registrant[];
   /** 年齢が読めずに除外した行数 */
   skippedCount: number;
@@ -53,6 +55,7 @@ export function rowToRegistrant(row: Record<string, string>): Registrant | null 
   if (!/^\d+$/.test(ageText)) return null;
   const nextAction = row["Next Action"] ?? "";
   const { pref, city, cityMerged } = splitAddress(row["住所"] ?? "");
+  const nationality = detectNationality(nextAction);
   return {
     staffNo: (row["スタッフNo"] ?? "").trim(),
     age: Number(ageText),
@@ -67,6 +70,8 @@ export function rowToRegistrant(row: Record<string, string>): Registrant | null 
     experience: detectExperience(nextAction),
     constraints: detectConstraints(nextAction),
     languages: detectLanguages(nextAction),
+    country: nationality?.country ?? null,
+    visa: nationality?.visa ?? null,
   };
 }
 
@@ -105,13 +110,29 @@ export interface TransferPayload {
 const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
+/** 画面ではスタッフNo・最寄駅は使わないので、渡さない（重複のまとめはこの前に済んでいる） */
 export function toTransfer(r: ParseResult): TransferPayload {
   return {
     ...r,
-    records: r.records.map((x) => ({ ...x, interviewDate: x.interviewDate ? ymd(x.interviewDate) : null })),
+    records: r.records.map((x) => ({
+      ...x,
+      staffNo: "",
+      station: "",
+      interviewDate: x.interviewDate ? ymd(x.interviewDate) : null,
+    })),
   };
 }
 
 export function fromTransfer(p: TransferPayload): ParseResult {
-  return { ...p, records: p.records.map((x) => ({ ...x, interviewDate: parseDate(x.interviewDate ?? "") })) };
+  const nationalityMissing = p.records.length > 0 && !("country" in p.records[0]);
+  return {
+    ...p,
+    nationalityMissing,
+    records: p.records.map((x) => ({
+      ...x,
+      country: x.country ?? null,
+      visa: x.visa ?? null,
+      interviewDate: parseDate(x.interviewDate ?? ""),
+    })),
+  };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectConstraints, detectExperience, detectLanguages, detectWorkday } from "./extract";
+import { detectConstraints, detectExperience, detectLanguages, detectNationality, detectWorkday } from "./extract";
 import { parseCsvText, parseSheetValues, splitAddress } from "./parse";
 
 describe("detectExperience（販売経験）", () => {
@@ -128,5 +128,39 @@ describe("parseCsvText", () => {
   });
   it("必要な列が無いとエラー", () => {
     expect(() => parseCsvText("a,b\n1,2")).toThrow(/必要な列/);
+  });
+});
+
+describe("detectNationality（外国籍）", () => {
+  it.each([
+    ["【12月～、週5、1年～、台湾｜技人国、中国語、英語】", { country: "台湾", visa: "技人国" }],
+    ["再応募【11月～、週5、中国｜永住者】", { country: "中国", visa: "永住者" }],
+    ["【12月～、週3～4｜韓国｜留学、韓国語】", { country: "韓国", visa: "留学" }],
+    ["【10月～、2年～中国｜技人国、中国語】", { country: "中国", visa: "技人国" }],
+    ["【10月～、週2～3、タイ｜日本人配偶者】", { country: "タイ", visa: "日本人配偶者" }],
+    ["【11月、週5、台湾｜ワーホリ、中国語】", { country: "台湾", visa: "ワーホリ" }],
+    ["【12月～、週5、アルジェリア｜英語】", { country: "アルジェリア", visa: null }],
+    ["【12月、週5、1年～】ビザ切れ", { country: "不明", visa: null }],
+  ])("%s", (text, expected) => {
+    expect(detectNationality(text)).toEqual(expected);
+  });
+  it("記載なし・帰化（元中国籍）・言語だけは外国籍にしない", () => {
+    expect(detectNationality("【10月～、週5】")).toBeNull();
+    expect(detectNationality("【11月～、半年～、週5、中国語】　友人紹介、元中国籍")).toBeNull();
+    expect(detectNationality("【12月、週5、英語、中国語】")).toBeNull();
+    expect(detectNationality("【1月～、週3～4｜週4】")).toBeNull();
+  });
+});
+
+describe("toTransfer（画面に渡すデータ）", () => {
+  it("スタッフNo・最寄駅は渡さず、国籍は渡す", async () => {
+    const { toTransfer } = await import("./rows");
+    const { records } = parseSheetValues([
+      ["スタッフNo", "スタッフ", "年齢", "性別", "住所", "最寄駅", "面接日", "Next Action"],
+      ["100005", "山田 花子", "30", "女", "東京都 北区", "王子駅", "2026/10/1", "【週5、中国｜永住者】"],
+    ]);
+    const t = toTransfer({ records, skippedCount: 0, duplicateCount: 0 });
+    expect(t.records[0]).toMatchObject({ staffNo: "", station: "", country: "中国", visa: "永住者" });
+    expect(JSON.stringify(t)).not.toContain("山田");
   });
 });

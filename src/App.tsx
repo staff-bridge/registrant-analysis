@@ -29,7 +29,6 @@ import { makeSampleRecords } from "./lib/sample";
 import { AgeGenderChart, Card, HBars, MonthlyChart, ShareBar, StackedByAge } from "./components/Charts";
 import type { StackKey } from "./components/Charts";
 import { Sidebar } from "./components/Sidebar";
-import { StaffTable } from "./components/StaffTable";
 import { useTipApi } from "./components/Tooltip";
 
 interface Dataset extends ParseResult {
@@ -286,6 +285,9 @@ function Report(props: {
   }, [rs]);
   const cities = useMemo(() => countBy(rs, (r) => cityKey(r, cityMode)).slice(0, 15), [rs, cityMode]);
   const segments = useMemo(() => countBy(rs, (r) => r.segment), [rs]);
+  const foreign = useMemo(() => rs.filter((r) => r.country !== null), [rs]);
+  const countries = useMemo(() => countBy(foreign, (r) => r.country ?? "不明"), [foreign]);
+  const visas = useMemo(() => countBy(foreign, (r) => r.visa ?? "記載なし"), [foreign]);
 
   const dates = all.map((r) => r.interviewDate).filter((d): d is Date => !!d);
   const fmt = (d: Date) => `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
@@ -434,7 +436,41 @@ function Report(props: {
               </div>
             </div>
 
-            <Card no="07" title="居住地" summary={`${n.toLocaleString()}名の住まい。市区町村をクリックで絞り込み。`}>
+            <Card
+              no="07"
+              title="外国籍"
+              summary={
+                data.nationalityMissing
+                  ? "国籍を集計するには、Apps Script の Lib.gs を新しいものに貼り替える必要があります。"
+                  : foreign.length === 0
+                    ? "外国籍の記載がある人はいません。"
+                    : `外国籍の記載がある人は ${foreign.length}名（${pct(foreign.length, n)}%）。最多は${countries[0].key}（${countries[0].count}名）。`
+              }
+            >
+              {!data.nationalityMissing && foreign.length > 0 && (
+                <>
+                  <div className="big-stat">
+                    <span className="v num">{pct(foreign.length, n)}%</span>
+                    <span className="count-sub">外国籍の記載あり（{foreign.length}名）</span>
+                  </div>
+                  <div className="res-grid">
+                    <div>
+                      <h4 className="sub-title">国・地域</h4>
+                      <HBars items={countries} total={n} />
+                    </div>
+                    <div>
+                      <h4 className="sub-title">在留資格</h4>
+                      <HBars items={visas} total={n} />
+                    </div>
+                  </div>
+                </>
+              )}
+              <p className="card-hint">
+                Next Action の【】内の「中国｜技人国」のような記載から読み取っています。記載が無い人は外国籍に数えていません（日本国籍とは限りません）。「元◯◯籍」は数えません。
+              </p>
+            </Card>
+
+            <Card no="08" title="居住地" summary={`${n.toLocaleString()}名の住まい。市区町村をクリックで絞り込み。`}>
               <div className="res-grid">
                 <div>
                   <h4 className="sub-title">都道府県別の構成比</h4>
@@ -463,11 +499,6 @@ function Report(props: {
                   <CityRank cities={cities} active={filters.cities} onPick={toggleCity} />
                 </div>
               </div>
-            </Card>
-
-            <Card no="08" title="該当スタッフ一覧" hint="見出しをクリックで並び替え（もう一度で逆順）・印刷には出ません" className="no-print">
-              <p className="card-summary">{n.toLocaleString()}名。氏名は表示しません（スタッフNoで管理表と照合してください）。</p>
-              <StaffTable records={rs} />
             </Card>
           </>
         )}

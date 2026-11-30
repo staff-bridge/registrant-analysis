@@ -220,7 +220,7 @@ input, select { font: inherit; }
 .stack-n { font-size: 11px; color: var(--text-3); text-align: right; }
 
 /* ---------- 横棒 ---------- */
-.hbar-row { display: grid; grid-template-columns: 76px 1fr 72px; gap: 8px; align-items: center; margin-bottom: 6px; }
+.hbar-row { display: grid; grid-template-columns: 92px 1fr 72px; gap: 8px; align-items: center; margin-bottom: 6px; }
 .hbar-label { font-size: 13px; }
 .hbar-track { height: 14px; }
 .hbar-fill { height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; min-width: 2px; }

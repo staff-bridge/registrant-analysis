@@ -26,4 +26,8 @@ export interface Registrant {
   experience: Experience | null;
   constraints: Constraint[];
   languages: string[];
+  /** 外国籍の記載があれば国名（国がわからなければ「不明」）。記載なしは null */
+  country: string | null;
+  /** 在留資格（技人国・永住者など）。記載なしは null */
+  visa: string | null;
 }

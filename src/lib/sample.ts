@@ -33,6 +33,7 @@ export function makeSampleRecords(): Registrant[] {
     if (rand() < 0.15) tokens.push("短期");
     if (rand() < 0.2) tokens.push("英語");
     if (rand() < 0.08) tokens.push("中国語");
+    if (rand() < 0.1) tokens.push(pick(["中国｜技人国", "中国｜永住者", "台湾｜技人国", "韓国｜留学", "ベトナム｜技人国", "ネパール｜家族滞在"]));
     const tail = [rand() < 0.1 ? "扶養内" : "", rand() < 0.12 ? "Wワーク" : "", rand() < 0.1 ? "土日NG" : "", rand() < 0.08 ? "時短" : ""]
       .filter(Boolean)
       .join("、");

@@ -103,3 +103,72 @@ export function detectLanguages(text: string): string[] {
   }
   return [...found];
 }
+
+/* ---------- 国籍・在留資格 ---------- */
+
+/** 在留資格の書き方の揺れをそろえる（左が表示名） */
+const VISA_RULES: [string, RegExp][] = [
+  ["技人国", /技人国|技術・?人文知識|人文知識/],
+  ["永住者", /永住/],
+  ["定住者", /定住/],
+  ["日本人配偶者", /配偶者/],
+  ["留学", /留学/],
+  ["ワーホリ", /ワーホリ|ワーキング・?ホリデー/],
+  ["家族滞在", /家族滞在/],
+  ["特定技能", /特定技能/],
+  ["特定活動", /特定活動/],
+  ["経営・管理", /経営・?管理/],
+];
+
+const COUNTRY_ALIAS: Record<string, string> = {
+  中華人民共和国: "中国",
+  米国: "アメリカ",
+  英国: "イギリス",
+  大韓民国: "韓国",
+  比: "フィリピン",
+};
+const KANJI_COUNTRIES = ["中国", "台湾", "韓国", "香港", "米国", "英国", "北朝鮮", "大韓民国", "中華人民共和国"];
+
+function asCountry(part: string): string | null {
+  // 「2年～中国」のように前に別の情報がくっついていることがあるので、～ より後ろだけを見る
+  const p = part.replace(/^.*[～〜~]/, "").trim();
+  if (!p || p.endsWith("語")) return null;
+  const kanji = KANJI_COUNTRIES.find((c) => p === c || p.endsWith(c));
+  if (kanji) return COUNTRY_ALIAS[kanji] ?? kanji;
+  // カタカナだけの語（タイ・ネパール・アルジェリアなど）は国名とみなす
+  if (/^[ァ-ヶー・]{2,}$/.test(p)) return COUNTRY_ALIAS[p] ?? p;
+  return null;
+}
+
+export interface Nationality {
+  /** 国名。外国籍だが国がわからないときは「不明」 */
+  country: string;
+  visa: string | null;
+}
+
+/**
+ * 外国籍かどうか。【】内の「中国｜技人国」「台湾｜永住者」「アルジェリア｜英語」のような
+ * 「国名｜在留資格（または言語）」の書き方から読む。記載が無い人は null（日本国籍とは限らない）。
+ * 「元中国籍」のような帰化の記載は外国籍に数えない。
+ */
+export function detectNationality(text: string): Nationality | null {
+  let country: string | null = null;
+  let visa: string | null = null;
+  for (const m of text.matchAll(/【([^】]*)】/g)) {
+    for (const seg of m[1].split(/[、,，]/)) {
+      if (!/[｜|]/.test(seg)) continue;
+      for (const part of seg.split(/[｜|]/)) {
+        const v = VISA_RULES.find(([, re]) => re.test(part));
+        if (v) visa ??= v[0];
+        else country ??= asCountry(part);
+      }
+    }
+  }
+  if (country || visa) return { country: country ?? "不明", visa };
+  // 【】の外でも、在留資格やビザの記載があれば外国籍（国は不明）とする
+  const own = text.replace(/元.{1,8}籍/g, "");
+  const v = VISA_RULES.find(([name, re]) => name !== "日本人配偶者" && re.test(own));
+  if (v) return { country: "不明", visa: v[0] };
+  if (/ビザ|在留カード|外国籍/.test(own)) return { country: "不明", visa: null };
+  return null;
+}

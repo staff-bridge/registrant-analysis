@@ -24,6 +24,8 @@ const base: Registrant = {
   experience: null,
   constraints: [],
   languages: [],
+  country: null,
+  visa: null,
 };
 const mk = (o: Partial<Registrant>): Registrant => ({ ...base, ...o });
 

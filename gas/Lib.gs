@@ -86,6 +86,77 @@ var RA = (function(exports) {
 		for (const m of inBracket.matchAll(LANGUAGE_RE)) found.add(LANGUAGE_ALIAS[m[1]] ?? `${m[1]}語`);
 		return [...found];
 	}
+	/** 在留資格の書き方の揺れをそろえる（左が表示名） */
+	var VISA_RULES = [
+		["技人国", /技人国|技術・?人文知識|人文知識/],
+		["永住者", /永住/],
+		["定住者", /定住/],
+		["日本人配偶者", /配偶者/],
+		["留学", /留学/],
+		["ワーホリ", /ワーホリ|ワーキング・?ホリデー/],
+		["家族滞在", /家族滞在/],
+		["特定技能", /特定技能/],
+		["特定活動", /特定活動/],
+		["経営・管理", /経営・?管理/]
+	];
+	var COUNTRY_ALIAS = {
+		中華人民共和国: "中国",
+		米国: "アメリカ",
+		英国: "イギリス",
+		大韓民国: "韓国",
+		比: "フィリピン"
+	};
+	var KANJI_COUNTRIES = [
+		"中国",
+		"台湾",
+		"韓国",
+		"香港",
+		"米国",
+		"英国",
+		"北朝鮮",
+		"大韓民国",
+		"中華人民共和国"
+	];
+	function asCountry(part) {
+		const p = part.replace(/^.*[～〜~]/, "").trim();
+		if (!p || p.endsWith("語")) return null;
+		const kanji = KANJI_COUNTRIES.find((c) => p === c || p.endsWith(c));
+		if (kanji) return COUNTRY_ALIAS[kanji] ?? kanji;
+		if (/^[ァ-ヶー・]{2,}$/.test(p)) return COUNTRY_ALIAS[p] ?? p;
+		return null;
+	}
+	/**
+	* 外国籍かどうか。【】内の「中国｜技人国」「台湾｜永住者」「アルジェリア｜英語」のような
+	* 「国名｜在留資格（または言語）」の書き方から読む。記載が無い人は null（日本国籍とは限らない）。
+	* 「元中国籍」のような帰化の記載は外国籍に数えない。
+	*/
+	function detectNationality(text) {
+		let country = null;
+		let visa = null;
+		for (const m of text.matchAll(/【([^】]*)】/g)) for (const seg of m[1].split(/[、,，]/)) {
+			if (!/[｜|]/.test(seg)) continue;
+			for (const part of seg.split(/[｜|]/)) {
+				const v = VISA_RULES.find(([, re]) => re.test(part));
+				if (v) visa ?? (visa = v[0]);
+				else country ?? (country = asCountry(part));
+			}
+		}
+		if (country || visa) return {
+			country: country ?? "不明",
+			visa
+		};
+		const own = text.replace(/元.{1,8}籍/g, "");
+		const v = VISA_RULES.find(([name, re]) => name !== "日本人配偶者" && re.test(own));
+		if (v) return {
+			country: "不明",
+			visa: v[0]
+		};
+		if (/ビザ|在留カード|外国籍/.test(own)) return {
+			country: "不明",
+			visa: null
+		};
+		return null;
+	}
 	// src/lib/rows.ts
 	var REQUIRED_COLUMNS = [
 		"スタッフNo",
@@ -135,6 +206,7 @@ var RA = (function(exports) {
 		if (!/^\d+$/.test(ageText)) return null;
 		const nextAction = row["Next Action"] ?? "";
 		const { pref, city, cityMerged } = splitAddress(row["住所"] ?? "");
+		const nationality = detectNationality(nextAction);
 		return {
 			staffNo: (row["スタッフNo"] ?? "").trim(),
 			age: Number(ageText),
@@ -148,7 +220,9 @@ var RA = (function(exports) {
 			workday: detectWorkday(nextAction),
 			experience: detectExperience(nextAction),
 			constraints: detectConstraints(nextAction),
-			languages: detectLanguages(nextAction)
+			languages: detectLanguages(nextAction),
+			country: nationality?.country ?? null,
+			visa: nationality?.visa ?? null
 		};
 	}
 	/** 「神奈川県 相模原市　中央区」→ 県・区まで・市まで に分ける */
@@ -180,11 +254,14 @@ var RA = (function(exports) {
 		return Number.isNaN(d.getTime()) ? null : d;
 	}
 	var ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+	/** 画面ではスタッフNo・最寄駅は使わないので、渡さない（重複のまとめはこの前に済んでいる） */
 	function toTransfer(r) {
 		return {
 			...r,
 			records: r.records.map((x) => ({
 				...x,
+				staffNo: "",
+				station: "",
 				interviewDate: x.interviewDate ? ymd(x.interviewDate) : null
 			}))
 		};

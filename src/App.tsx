@@ -21,9 +21,10 @@ import {
   workdayByAge,
 } from "./lib/aggregate";
 import type { Filters, MonthBar } from "./lib/aggregate";
-import { decodeCsv, parseCsvText, parseSheetValues } from "./lib/parse";
+import { csvTextToGrid, decodeCsv, fromTransfer, parseCsvText } from "./lib/parse";
 import type { ParseResult } from "./lib/parse";
-import { fetchSheetValues, googleEnabled } from "./lib/google";
+import { fetchGasData, isGas, uploadCsvToSheet } from "./lib/gas";
+import { GAS_URL } from "./config";
 import { makeSampleRecords } from "./lib/sample";
 import { AgeGenderChart, Card, HBars, MonthlyChart, ShareBar, StackedByAge } from "./components/Charts";
 import type { StackKey } from "./components/Charts";
@@ -32,10 +33,18 @@ import { StaffTable } from "./components/StaffTable";
 import { useTipApi } from "./components/Tooltip";
 
 interface Dataset extends ParseResult {
-  source: "sheet" | "csv" | "sample";
+  source: "gas" | "csv" | "sample";
   fileName: string;
   loadedAt: Date;
 }
+
+/**
+ * gas   : Apps Script の社内用ページの中（本番）。シートから読み、編集権限のある人はCSVをシートに追加できる
+ * local : 開発中（npm run dev）。CSVやサンプルをその場で読むだけ
+ * moved : GitHub Pages を直接開いたとき。社内用ページへ案内する
+ */
+type Mode = "gas" | "local" | "moved";
+const detectMode = (): Mode => (isGas() ? "gas" : import.meta.env.DEV ? "local" : "moved");
 
 const WORKDAY_KEYS: StackKey[] = [
   { key: "週5", color: "var(--o4)" },
@@ -59,44 +68,76 @@ const PREF_COLORS: Record<string, StackKey> = {
 };
 
 export function App() {
+  const [mode] = useState<Mode>(detectMode);
   const [data, setData] = useState<Dataset | null>(null);
+  const [canUpload, setCanUpload] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [cityMode, setCityMode] = useState<"ward" | "city">("ward");
   const [dragging, setDragging] = useState(false);
+  const [loading, setLoading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const [loading, setLoading] = useState(false);
+  const fail = (e: unknown, fallback: string) => setError(e instanceof Error ? e.message : fallback);
 
-  const load = useCallback(async (source: Dataset["source"], fileName: string, read: () => Promise<ParseResult>, keepFilters: boolean) => {
+  /** シートから読み直す（Apps Script経由）。絞り込み条件はそのまま */
+  const loadFromSheet = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await read();
-      if (result.records.length === 0) throw new Error("読み込める行がありませんでした。");
-      setData({ ...result, source, fileName, loadedAt: new Date() });
-      if (!keepFilters) setFilters(EMPTY_FILTERS);
+      const d = await fetchGasData();
+      setData({ ...fromTransfer(d), source: "gas", fileName: "シート「登録分析｜データ」", loadedAt: new Date() });
+      setCanUpload(d.canUpload);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "読み込みに失敗しました。");
+      fail(e, "シートを読み込めませんでした。");
     } finally {
       setLoading(false);
     }
   }, []);
 
-  const loadFile = useCallback(
-    (file: File) => load("csv", file.name, async () => parseCsvText(decodeCsv(await file.arrayBuffer())), false),
-    [load],
-  );
-
-  /** シートから読む。2回目以降（再読み込み）は絞り込み条件を残す */
-  const loadSheet = useCallback(
-    (keepFilters: boolean) =>
-      load("sheet", "Googleシート「登録分析｜データ」", async () => parseSheetValues(await fetchSheetValues()), keepFilters),
-    [load],
-  );
-
-  // 画面のどこにドロップしても読み込めるようにする
   useEffect(() => {
+    if (mode === "gas") void loadFromSheet();
+  }, [mode, loadFromSheet]);
+
+  /** CSVを受け取ったとき：本番ならシートに足す、開発中ならその場で表示する */
+  const handleFile = useCallback(
+    async (file: File) => {
+      if (mode === "moved") return;
+      if (mode === "gas" && !canUpload) return;
+      setLoading(true);
+      setNotice(null);
+      try {
+        const text = decodeCsv(await file.arrayBuffer());
+        if (mode === "gas") {
+          const r = await uploadCsvToSheet(csvTextToGrid(text), file.name);
+          const extra = [
+            r.skipped ? `読めなかった行 ${r.skipped}行` : "",
+            r.ignoredColumns.length ? `シートに無い列は入れていません（${r.ignoredColumns.join("、")}）` : "",
+          ].filter(Boolean);
+          setNotice(`「${file.name}」をシートに追加しました：新しい人 ${r.added}名・更新 ${r.updated}名${extra.length ? `。${extra.join("。")}` : ""}`);
+          await loadFromSheet();
+        } else {
+          const result = parseCsvText(text);
+          if (result.records.length === 0) throw new Error("読み込める行がありませんでした。");
+          setData({ ...result, source: "csv", fileName: file.name, loadedAt: new Date() });
+          setFilters(EMPTY_FILTERS);
+        }
+        setError(null);
+      } catch (e) {
+        fail(e, "CSVを読み込めませんでした。");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [mode, canUpload, loadFromSheet],
+  );
+
+  const acceptsFiles = mode === "local" || (mode === "gas" && canUpload);
+
+  // 画面のどこにドロップしても受け取れるようにする
+  useEffect(() => {
+    if (!acceptsFiles) return;
     let depth = 0;
     const isFile = (e: DragEvent) => e.dataTransfer?.types.includes("Files");
     const enter = (e: DragEvent) => { if (isFile(e)) { depth++; setDragging(true); } };
@@ -108,7 +149,7 @@ export function App() {
       depth = 0;
       setDragging(false);
       const file = e.dataTransfer?.files[0];
-      if (file) void loadFile(file);
+      if (file) void handleFile(file);
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragleave", leave);
@@ -120,7 +161,7 @@ export function App() {
       window.removeEventListener("dragover", over);
       window.removeEventListener("drop", drop);
     };
-  }, [loadFile]);
+  }, [acceptsFiles, handleFile]);
 
   const loadSample = () => {
     setData({
@@ -143,16 +184,20 @@ export function App() {
       hidden
       onChange={(e) => {
         const file = e.target.files?.[0];
-        if (file) void loadFile(file);
+        if (file) void handleFile(file);
         e.target.value = "";
       }}
     />
   );
 
+  const openPicker = () => fileInput.current?.click();
+
   return (
     <>
       {filePicker}
-      {dragging && <div className="drag-overlay">ここにCSVをドロップ</div>}
+      {dragging && (
+        <div className="drag-overlay">{mode === "gas" ? "ここにCSVをドロップするとシートに追加します" : "ここにCSVをドロップ"}</div>
+      )}
       {data ? (
         <Report
           data={data}
@@ -160,9 +205,11 @@ export function App() {
           setFilters={setFilters}
           cityMode={cityMode}
           setCityMode={setCityMode}
-          onOpenFile={() => fileInput.current?.click()}
-          onReloadSheet={googleEnabled ? () => void loadSheet(true) : undefined}
+          onReload={mode === "gas" ? () => void loadFromSheet() : undefined}
+          onAddCsv={acceptsFiles ? openPicker : undefined}
+          addCsvLabel={mode === "gas" ? "CSVをシートに追加" : "CSVを読み込む"}
           loading={loading}
+          notice={notice}
           error={error}
         />
       ) : (
@@ -170,42 +217,38 @@ export function App() {
           <div className="page-kicker">STAFF BRIDGE</div>
           <h1 className="page-title">登録者傾向レポート</h1>
           <div className={`drop ${dragging ? "over" : ""}`} style={{ marginTop: 20 }}>
-            {googleEnabled ? (
+            {mode === "gas" && (
               <>
-                <h2>Googleシートから読み込みます</h2>
-                <p className="card-summary">
-                  staff-b.com のアカウントでログインすると、シート「登録分析｜データ」の最新の内容を集計します。
-                </p>
-                <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-                  <button className="btn primary" disabled={loading} onClick={() => void loadSheet(false)}>
-                    {loading ? "読み込み中…" : "Googleでログインして読み込む"}
-                  </button>
-                </div>
-                <p className="card-hint" style={{ marginTop: 16 }}>
-                  CSVファイルをこの画面にドラッグして読むこともできます。
-                  <button className="link-btn inline" onClick={() => fileInput.current?.click()}>CSVを選ぶ</button>
-                  ・
-                  <button className="link-btn inline" onClick={loadSample}>架空のサンプルで試す</button>
-                </p>
+                <h2>{error ? "読み込めませんでした" : "シートを読み込んでいます…"}</h2>
+                {error && (
+                  <button className="btn primary" onClick={() => void loadFromSheet()}>もう一度読み込む</button>
+                )}
               </>
-            ) : (
+            )}
+            {mode === "moved" && (
               <>
-                <h2>CSVを読み込んでください</h2>
-                <ol>
-                  <li>Googleスプレッドシート「登録分析｜データ」を開く</li>
-                  <li>ファイル → ダウンロード → カンマ区切り形式（.csv）</li>
-                  <li>ダウンロードしたファイルをこの画面にドラッグ</li>
-                </ol>
+                <h2>このページは社内用のURLに移りました</h2>
+                <p className="card-summary">
+                  データを守るため、レポートは staff-b.com のアカウントでだけ開ける社内用ページで見られます。
+                </p>
+                {GAS_URL ? (
+                  <a className="btn primary" href={GAS_URL}>社内用ページを開く</a>
+                ) : (
+                  <p className="card-hint">社内用ページのURLは担当者に確認してください。</p>
+                )}
+              </>
+            )}
+            {mode === "local" && (
+              <>
+                <h2>開発用：CSVを読み込んでください</h2>
+                <p className="card-summary">本番（Apps Scriptのページ）ではシートから自動で読み込みます。</p>
                 <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-                  <button className="btn primary" onClick={() => fileInput.current?.click()}>CSVファイルを選ぶ</button>
+                  <button className="btn primary" onClick={openPicker}>CSVファイルを選ぶ</button>
                   <button className="btn" onClick={loadSample}>架空のサンプルで試す</button>
                 </div>
               </>
             )}
             {error && <p className="error">{error}</p>}
-            <p className="card-hint" style={{ marginTop: 20 }}>
-              データはこのパソコンのブラウザの中だけで集計され、どこにも保存・送信しません。氏名は読み込みません。
-            </p>
           </div>
         </main>
       )}
@@ -219,9 +262,11 @@ function Report(props: {
   setFilters: (f: Filters) => void;
   cityMode: "ward" | "city";
   setCityMode: (m: "ward" | "city") => void;
-  onOpenFile: () => void;
-  onReloadSheet?: () => void;
+  onReload?: () => void;
+  onAddCsv?: () => void;
+  addCsvLabel: string;
   loading: boolean;
+  notice: string | null;
   error: string | null;
 }) {
   const { data, filters, setFilters, cityMode, setCityMode } = props;
@@ -288,15 +333,18 @@ function Report(props: {
           {data.duplicateCount > 0 && <span>同じ人の重複行をまとめた：<b>{data.duplicateCount}行</b></span>}
         </div>
         <div className="toolbar">
-          {props.onReloadSheet && (
-            <button className="btn primary" disabled={props.loading} onClick={props.onReloadSheet}>
-              {props.loading ? "読み込み中…" : data.source === "sheet" ? "シートを読み直す" : "Googleシートから読み込む"}
+          {props.onAddCsv && (
+            <button className="btn primary" disabled={props.loading} onClick={props.onAddCsv}>
+              {props.loading ? "処理中…" : props.addCsvLabel}
             </button>
           )}
-          <button className={`btn ${props.onReloadSheet ? "" : "primary"}`} onClick={props.onOpenFile}>CSVを読み込む</button>
+          {props.onReload && (
+            <button className="btn" disabled={props.loading} onClick={props.onReload}>最新の内容に更新</button>
+          )}
           <button className="btn" onClick={() => window.print()}>印刷・PDF</button>
-          {props.error && <span className="error" style={{ margin: 0 }}>{props.error}</span>}
         </div>
+        {props.notice && <p className="notice no-print">{props.notice}</p>}
+        {props.error && <p className="error no-print" style={{ marginTop: -8, marginBottom: 16 }}>{props.error}</p>}
 
         <section className="card count-card">
           <span className="count-big num">該当 {n.toLocaleString()}<small>名</small></span>

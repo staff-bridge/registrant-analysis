@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/inline.mjs && vite build --config vite.gas.config.ts",
     "preview": "vite preview",
     "test": "vitest run",
-    "deploy": "sh scripts/deploy.sh"
+    "deploy": "sh scripts/deploy.sh",
+    "build:gas": "vite build --config vite.gas.config.ts"
   },
   "dependencies": {
     "papaparse": "^5.5.4",

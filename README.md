@@ -13,7 +13,11 @@ npm install
 npm run dev      # http://localhost:5173
 npm test         # 読み取りルールのテスト
 npm run build    # dist/ に公開用ファイルを出力
+npm run deploy   # テスト→ビルド→gh-pagesブランチにpushして公開
 ```
+
+公開URL: https://staff-bridge.github.io/registrant-analysis/
+（ソースは main ブランチ、公開用ファイルは gh-pages ブランチ。main をpushしただけでは画面は変わらないので、更新後は `npm run deploy` を実行する）
 
 ## Next Action からの読み取りルール（`src/lib/extract.ts`）
 

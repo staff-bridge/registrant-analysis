@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "deploy": "sh scripts/deploy.sh"
   },
   "dependencies": {
     "papaparse": "^5.5.4",
